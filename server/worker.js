@@ -362,6 +362,25 @@ function base64url(bytes) {
   return str.replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+// A short fingerprint of the current password. Owner tokens carry it, so
+// changing or resetting the password signs out every other device at once.
+// It is an HMAC, so the token never reveals any part of the password hash.
+async function tokenVersion(env, passwordHash) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(String(env.JWT_SECRET || "")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode("pv|" + String(passwordHash || ""))));
+  return Array.from(sig.slice(0, 8)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// True when an owner token no longer matches the account's password.
+// Tokens made before this feature have no pv and stay valid until they expire,
+// unless the REQUIRE_TOKEN_VERSION variable is set to 1.
+async function ownerTokenRevoked(env, payload, passwordHash) {
+  if (!payload || payload.role === "staff") return false;
+  if (payload.pv === undefined) return String(env.REQUIRE_TOKEN_VERSION || "") === "1";
+  return payload.pv !== (await tokenVersion(env, passwordHash));
+}
+
 async function createToken(env, payload) {
   const enc = new TextEncoder();
   const body = base64url(enc.encode(JSON.stringify(payload)));
@@ -425,6 +444,7 @@ async function getSessionShop(request, env) {
   const shop = await env.DB.prepare("SELECT id, shop_name, email, subscription_status, trial_ends_at, password_hash, password_salt, last_active_at, paystack_subscription_code, paystack_email_token FROM shops WHERE id = ?")
     .bind(payload.shopId).first();
   if (!shop) throw Object.assign(new Error("Account not found"), { status: 401 });
+  if (await ownerTokenRevoked(env, payload, shop.password_hash)) throw Object.assign(new Error("Session expired, please log in again"), { status: 401, code: "session_revoked" });
 
   if (shop.last_active_at) {
     const inactiveDays = (Date.now() - new Date(shop.last_active_at).getTime()) / (1000 * 60 * 60 * 24);
@@ -527,7 +547,7 @@ async function signup(env, request) {
     `INSERT OR IGNORE INTO business_settings (shop_id, business_name) VALUES (?, ?)`
   ).bind(shopId, shop_name).run();
 
-  const token = await createToken(env, { shopId, email: normalizedEmail, exp: Date.now() + 1000 * 60 * 60 * 24 * 180 });
+  const token = await createToken(env, { shopId, email: normalizedEmail, pv: await tokenVersion(env, hash), exp: Date.now() + 1000 * 60 * 60 * 24 * 180 });
 
   return json({ token, authorization_url: null, trial_ends_at: trialEndsAt }, 201, request);
 }
@@ -543,7 +563,7 @@ async function login(env, request) {
   const { hash } = await hashPassword(password, shop.password_salt);
   if (!timingSafeEqual(hash, shop.password_hash)) return error("Invalid email or password", 401, request);
 
-  const token = await createToken(env, { shopId: shop.id, email: shop.email, exp: Date.now() + 1000 * 60 * 60 * 24 * 180 });
+  const token = await createToken(env, { shopId: shop.id, email: shop.email, pv: await tokenVersion(env, shop.password_hash), exp: Date.now() + 1000 * 60 * 60 * 24 * 180 });
   return json({ token, subscription_status: shop.subscription_status, shop_name: shop.shop_name }, 200, request);
 }
 
@@ -3396,11 +3416,23 @@ async function xHandle(inner, request, env, ctx, url) {
     const email = String(b.email || "").toLowerCase().trim();
     if (!email) return inner.fetch(request, env, ctx);
     const key = (path === "/auth/login" ? "lg|" : "rs|") + email;
-    const wait = await xFailCheck(first, key);
+    // A second limit per network address stops one machine from trying many
+    // different emails. It is generous so a shop with shared wifi is not locked out.
+    // Counted per hour, so old wrong tries from a shared network fade away.
+    const ip = String(request.headers.get("CF-Connecting-IP") || "").slice(0, 64);
+    const hour = Math.floor(Date.now() / 3600000);
+    const ipKey = ip ? `${path === "/auth/login" ? "lgip|" : "rsip|"}${ip}#${hour}` : "";
+    const ipPrev = ip ? `${path === "/auth/login" ? "lgip|" : "rsip|"}${ip}#${hour - 1}` : "";
+    const wait = Math.max(await xFailCheck(first, key), ipKey ? Math.max(await xFailCheck(first, ipKey), await xFailCheck(first, ipPrev)) : 0);
     if (wait) return xJson({ error: `Too many wrong tries. Wait ${wait} minute(s) and try again.` }, 429);
     const res = await inner.fetch(request, env, ctx);
-    if (res.status === 401) await xFailHit(first, run, key, path === "/auth/login" ? 10 : 15);
-    else if (res.ok) await xFailClear(run, key);
+    if (res.status === 401) {
+      await xFailHit(first, run, key, path === "/auth/login" ? 10 : 15);
+      if (ipKey) {
+        await xFailHit(first, run, ipKey, 15, 40);
+        await run(`DELETE FROM x_fail WHERE (k LIKE 'lgip|%' OR k LIKE 'rsip|%') AND CAST(substr(k, instr(k, '#') + 1) AS INTEGER) < ?`, hour - 2);
+      }
+    } else if (res.ok) await xFailClear(run, key);
     if (res.ok && path === "/auth/login") {
       const out = await res.clone().json().catch(() => ({}));
       const loggedIn = out.token ? await xReadToken(out.token, env.JWT_SECRET) : null;
@@ -3418,6 +3450,15 @@ async function xHandle(inner, request, env, ctx, url) {
   const claims = token ? await xReadToken(token, env.JWT_SECRET) : null;
   const staffClaims = claims && claims.role === "staff" ? claims : null;
   const isStaff = !!staffClaims;
+
+  // An owner token is tied to the password it was made with. After a password
+  // change or reset, older tokens stop working on every route, including /api/x.
+  if (claims && !isStaff && claims.shopId && (path.startsWith("/api/") || path === "/auth/me")) {
+    const owner = await first(`SELECT password_hash FROM shops WHERE id = ?`, claims.shopId);
+    if (owner && (await ownerTokenRevoked(env, claims, owner.password_hash))) {
+      return xJson({ error: "Session expired, please log in again", code: "session_revoked" }, 401);
+    }
+  }
 
   // Staff: check on every request that the person still exists, is active, and is assigned to the shop they ask for.
   let staffShop = 0, staffShops = [];
@@ -4801,4 +4842,3 @@ async function deliveryEasyPostWebhook(request, env) {
 }
 
 export default withExtras(innerWorker);
-
