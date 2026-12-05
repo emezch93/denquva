@@ -126,7 +126,7 @@ denquva/
 └── tests/                  Node smoke checks for Worker and app behavior
 ```
 
-`server/worker.js` is the canonical Worker source. The root `worker.js` is kept identical for Cloudflare dashboard deployments; the smoke tests check that they stay in sync. The live Worker bindings and secrets are managed in Cloudflare, not in this repository.
+`server/worker.js` is the canonical Worker source. There is no root `worker.js` copy: paste the whole `server/worker.js` into the Cloudflare dashboard to deploy. The live Worker bindings and secrets are managed in Cloudflare, not in this repository.
 
 ## How sign in works
 
@@ -134,16 +134,17 @@ denquva/
 2. Registration needs a valid email, a password of 6 or more characters, a shop name, a security question and answer, a ticked Terms box, and a passed Turnstile check.
 3. The Worker verifies the Turnstile token with Cloudflare, checks that the terms were accepted, then creates the account and stores the acceptance time and version.
 4. The Worker returns a signed token that the app keeps on the device. Every API call sends it as a Bearer token, and every `/api` route rejects requests without a valid one.
-5. A session ends on logout, when the server answers 401, or after 30 days without activity.
+5. A session ends on logout, when the server answers 401, after 30 days without activity, or when the password is changed or reset (the token carries a fingerprint of the password, so every other device is signed out). Wrong password tries are limited per email (10, then a lock) and per network address (40 per hour, then a 15 minute lock).
+6. Optional Worker variable `REQUIRE_TOKEN_VERSION=1` rejects tokens issued before password fingerprints existed. Set it a few weeks after deploying.
 
 ## Deployment and operations
 
 - **Pages:** publish the merged `main` branch through the existing Cloudflare Pages connection.
-- **Worker:** deploy the complete `server/worker.js` source to the existing `denquva-api` Worker. The root `worker.js` mirror is identical. Do not paste only selected function blocks into the live Worker.
+- **Worker:** deploy the complete `server/worker.js` source to the existing `denquva-api` Worker. Do not paste only selected function blocks into the live Worker.
 - **D1:** the production database already has the delivery, POS, discount, and register-shift schema described in `migrations/README.md`. Do not rerun one-time `ALTER TABLE` migrations against it. For any new D1 database, inspect its schema and follow the migration notes before deployment.
 - **Secrets:** configure `JWT_SECRET`, `TURNSTILE_SECRET_KEY`, `AI_API_KEY`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_PLAN_CODE`, and `DELIVERY_ENCRYPTION_KEY` in Cloudflare as applicable. Never commit secret values. Provider credentials for POS and EasyPost are configured per shop inside the app.
 - **Readiness:** while signed in as the owner, open `/api/x/health` on the API Worker to check database tables and configured integrations. A ready flag means configuration is present; it does not prove a live provider transaction will succeed.
-- **Local checks:** with Node.js 22 or newer, run `node tests/hardware-pos-smoke.mjs` and `node tests/business-insights-smoke.mjs`.
+- **Local checks:** with Node.js 22 or newer, run `npm install` once, then `npm test`. It checks syntax and runs the POS, insights, offline queue, cross shop isolation and hostile data (XSS) tests.
 
 ## Checking a release
 

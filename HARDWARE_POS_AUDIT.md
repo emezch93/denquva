@@ -42,10 +42,10 @@ Checks cover all three D1 migrations, Worker-origin shift list/open/close reques
 - Added register shifts with opening and closing cash counts, one open shift per shop/register, authenticated staff/owner close permissions, cash-only expected drawer reconciliation, and reversal deductions.
 - Added register filtering to the existing Sales view. Sales now retain tender method metadata for new Worker-recorded sales; historic tender methods remain NULL and are excluded from shift cash totals.
 - Added a Mixed tender flow for any combination of POS, bank transfer, and cash. The Worker validates the total, saves stock and sales atomically, and allocates tender amounts to the payment ledger for cash reconciliation.
-- Kept `worker.js` identical to the canonical `server/worker.js`; tests fail if these deployable copies drift.
+- The only Worker source is `server/worker.js`. Paste that whole file into the Cloudflare dashboard when deploying.
 - Added owner-configured automatic drawer pulse after an accepted cash checkout, keyed per local transaction to avoid duplicate pulses. It reports when no printer is connected. The setting is stored per shop and browser/device.
 - Drawer operation is an explicit owner-only test action. Automatic drawer opening, cashier-level drawer permissions, customer receipt fields, shifts, and terminal-filtered reporting are not implemented.
 - This smoke suite is not a substitute for the absent full browser/API test suite or physical-hardware acceptance testing.
 
-The application changes are merged. The complete Worker source is `server/worker.js`, with an identical root `worker.js` mirror for full-file dashboard deployment.
+The application changes are merged. The complete Worker source is `server/worker.js`. There is no root `worker.js` mirror.
 

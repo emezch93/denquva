@@ -33,3 +33,18 @@ Before treating the release as operationally closed:
 
 Cloudflare account secrets, provider accounts, carrier availability, browser permissions, and physical printer/drawer behavior cannot be inferred from source code or these automated checks.
 
+
+## Security and quality pass (December 2026)
+
+Changes in this pass, each covered by a test in `tests/`:
+
+- **Stored XSS closed.** About 30 places in `js/app.js` put product, customer, shop, document and file names, plus AI replies, into HTML without escaping. All are now escaped. Image addresses go through `safeCssUrl()`. Names placed inside click handlers go through `jsArg()` (JSON plus HTML escaping); the old `.replace(/'/g, ...)` pattern was bypassable because `escapeHtml` had already turned `'` into `&#39;`. `tests/xss-smoke.mjs` renders every screen and sheet with hostile data and fails if any payload becomes an element.
+- **Content-Security-Policy** added to `index.html` and `delivery.html`. It limits scripts, API calls and frames to the hosts the app uses, and blocks plugins and base tag changes. Inline handlers still need `unsafe-inline`, so escaping stays the main defence.
+- **Password change signs out other devices.** Owner tokens carry a fingerprint of the current password (an HMAC, never the hash). Changing or resetting the password revokes older tokens on every route, including `/api/x/*`. Tokens issued before this release have no fingerprint and keep working until they expire. Set the Worker variable `REQUIRE_TOKEN_VERSION=1` after a few weeks to end that exception.
+- **Login limits per network address.** Email logins were already limited (10 wrong tries, then a lock). A second limit now counts wrong tries per IP per hour (40, then a 15 minute lock), so one machine cannot try many emails.
+- **Times** from the database (`YYYY-MM-DD HH:MM:SS`, UTC) are now read as UTC, so Lagos sales no longer show an hour early.
+- **Route by route isolation test**, `tests/isolation-smoke.mjs`: shop B as owner, as owner with `X-Shop-Id` set to A, as staff, and with no token calls 76 routes using shop A's ids. Nothing of A may be read or changed. A coverage check fails when a new Worker route is added without a test. A mutation check (removing a `shop_id` filter) was confirmed to fail the suite.
+- `migrations/base-schema.sql` documents the core tables for a new database and for the tests. It was rebuilt from the Worker's queries, so compare it with `PRAGMA table_info` before trusting it anywhere else. `package.json` adds `npm test`.
+- Service worker cache is now `denquva-shell-v45`.
+
+Still not covered: live Cloudflare, Paystack, Moniepoint, OPay, EasyPost, Gemini, printers, drawers and scanners. Only your own test transactions can confirm those.
