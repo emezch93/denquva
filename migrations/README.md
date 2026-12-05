@@ -13,3 +13,7 @@ The files `hardware-pos.sql` and `hardware-pos-discounts.sql` document the earli
 Inspect the target schema first with `PRAGMA table_info(table_name);`. Apply only the missing column statements, in order, then create missing indexes and the `pos_shifts` table. Do not assume a fresh or identical schema. D1 uses SQLite, and adding an existing column fails.
 
 Never run these against production without checking its schema and a backup/restore path.
+
+## base-schema.sql
+
+`base-schema.sql` creates the core tables (shops, products, sales, credit sales, debts, documents, POS tables) for a brand new database and for `tests/isolation-smoke.mjs`. It was rebuilt from the Worker's queries, not exported from production. Never run it against the existing production database. For a new database, run `base-schema.sql`, then `20261017_delivery.sql` without its first two `ALTER TABLE` lines (the columns are already in the base file), then `hardware-pos-shifts.sql` without its `ALTER TABLE` lines.
