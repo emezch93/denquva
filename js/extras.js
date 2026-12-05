@@ -1,11 +1,3 @@
-// ============================================================================
-// Denquva extras: staff logins, owner approval, stock adjustment and stocktake,
-// archive and restore, expenses, End of Day, part payments on credit, offline
-// selling queue, activity log, backup and support.
-// Loads after app.js, pos.js and reverse.js. These routes are served by the
-// complete Worker source in server/worker.js, mirrored at the repository root.
-// ============================================================================
-
 const X_SUPPORT = { wa1: "2348185947780", wa2: "2348169142002", email: "denquva@gmail.com" };
 const X_REASONS = ["Damaged", "Expired", "Stolen or missing", "Counting mistake", "Used in the shop", "Stocktake count", "Other"];
 const X_EXP_CATS = ["Rent", "Transport", "Electricity", "Salary", "Packaging", "Airtime and data", "Maintenance", "Other"];
@@ -344,7 +336,7 @@ async function xUpdatePill() {
 async function xShowQueueSheet() {
   const q = (await xQueueReadAll()).filter(e => e.shop === String(activeShopId));
   const issues = xRead(XQ_ISSUES);
-  const line = e => `<div class="py-2 border-b border-black/5 last:border-0 text-sm"><div class="text-xs text-ink/45">${new Date(e.at).toLocaleString()}</div>${(e.items || []).map(i => `${i.quantity} x item ${i.product_id}`).join(", ")}${e.why ? `<div class="text-xs text-danger">${escapeHtml(e.why)}</div>` : ""}${e.lastError ? `<div class="text-xs text-amber-700 mt-1">${escapeHtml(e.lastError)}</div>` : ""}</div>`;
+  const line = e => `<div class="py-2 border-b border-black/5 last:border-0 text-sm"><div class="text-xs text-ink/45">${dbDate(e.at).toLocaleString()}</div>${(e.items || []).map(i => `${i.quantity} x item ${i.product_id}`).join(", ")}${e.why ? `<div class="text-xs text-danger">${escapeHtml(e.why)}</div>` : ""}${e.lastError ? `<div class="text-xs text-amber-700 mt-1">${escapeHtml(e.lastError)}</div>` : ""}</div>`;
   posOpenSheet(`
     <h2 class="font-display text-xl font-extrabold mb-1">Offline sales</h2>
     <p class="text-sm text-ink/50 mb-3">Sales made without network are kept on this phone and sent when you are back online.</p>
@@ -590,7 +582,7 @@ function xOpenCreditDetail(creditSaleId) {
   const itemsHtml = (s.items || []).map(i => `
     <div class="flex justify-between py-1.5 border-b border-black/5 last:border-0 text-sm"><span>${escapeHtml(i.product_name)} <span class="text-ink/40">x${i.quantity}</span></span><span class="font-medium">${formatMoney(i.line_total)}</span></div>`).join("");
   const subtotal = s.total_price + s.discount;
-  const pays = (s.payments || []).map(p => `<div class="flex justify-between text-xs py-1"><span class="text-ink/50">${new Date(p.at).toLocaleDateString()} · ${escapeHtml(p.method)}${p.note ? " · " + escapeHtml(p.note) : ""}</span><span class="font-semibold ${p.amount < 0 ? "text-danger" : "text-primary"}">${formatMoney(p.amount)}</span></div>`).join("");
+  const pays = (s.payments || []).map(p => `<div class="flex justify-between text-xs py-1"><span class="text-ink/50">${dbDate(p.at).toLocaleDateString()} · ${escapeHtml(p.method)}${p.note ? " · " + escapeHtml(p.note) : ""}</span><span class="font-semibold ${p.amount < 0 ? "text-danger" : "text-primary"}">${formatMoney(p.amount)}</span></div>`).join("");
   document.getElementById("credit-detail-modal-body").innerHTML = `
     <div class="flex items-center justify-between mb-1">
       <h2 class="font-display text-xl font-extrabold">${escapeHtml(s.customer_name)}</h2>
@@ -604,8 +596,8 @@ function xOpenCreditDetail(creditSaleId) {
       <div class="flex justify-between"><span class="text-ink/50">Total price</span><span class="font-bold">${formatMoney(s.total_price)}</span></div>
       ${(s.paid_so_far || 0) > 0 ? `<div class="flex justify-between"><span class="text-ink/50">Paid so far</span><span class="font-semibold text-primary">${formatMoney(s.paid_so_far)}</span></div>` : ""}
       <div class="flex justify-between"><span class="text-ink/50">Outstanding</span><span class="font-semibold ${pending ? "text-danger" : "text-primary"}">${pending ? formatMoney(s.outstanding_amount) : "Settled"}</span></div>
-      <div class="flex justify-between border-t border-black/10 pt-3"><span class="text-ink/50">Purchase date</span><span class="font-semibold text-right">${new Date(s.purchase_date).toLocaleString()}</span></div>
-      ${s.paid_at ? `<div class="flex justify-between"><span class="text-ink/50">Paid on</span><span class="font-semibold text-right">${new Date(s.paid_at).toLocaleString()}</span></div>` : ""}
+      <div class="flex justify-between border-t border-black/10 pt-3"><span class="text-ink/50">Purchase date</span><span class="font-semibold text-right">${dbDate(s.purchase_date).toLocaleString()}</span></div>
+      ${s.paid_at ? `<div class="flex justify-between"><span class="text-ink/50">Paid on</span><span class="font-semibold text-right">${dbDate(s.paid_at).toLocaleString()}</span></div>` : ""}
     </div>
     ${pays ? `<div class="mt-3"><div class="text-xs font-semibold text-ink/45 mb-1">Payments</div>${pays}</div>` : ""}
     ${pending ? `
@@ -696,9 +688,9 @@ function xOwnerCardsHtml(d) {
           </div>
           <div class="flex flex-wrap gap-1.5 mt-2">
             ${many ? `<button onclick="xStaffShops(${s.id})" class="text-xs bg-primary-light text-primary-dark font-semibold px-3 py-1.5 rounded-full">Shops</button>` : ""}
-            <button onclick="xStaffReset(${s.id}, '${escapeHtml(s.name).replace(/'/g, "\\'")}')" class="text-xs bg-black/5 font-semibold px-3 py-1.5 rounded-full">New PIN</button>
+            <button onclick="xStaffReset(${s.id}, ${jsArg(s.name)})" class="text-xs bg-black/5 font-semibold px-3 py-1.5 rounded-full">New PIN</button>
             <button onclick="xStaffToggle(${s.id}, ${s.active ? 0 : 1})" class="text-xs bg-black/5 font-semibold px-3 py-1.5 rounded-full">${s.active ? "Pause" : "Resume"}</button>
-            <button onclick="xStaffRemove(${s.id}, '${escapeHtml(s.name).replace(/'/g, "\\'")}')" class="text-xs bg-danger-light text-danger font-semibold px-3 py-1.5 rounded-full">Remove</button>
+            <button onclick="xStaffRemove(${s.id}, ${jsArg(s.name)})" class="text-xs bg-danger-light text-danger font-semibold px-3 py-1.5 rounded-full">Remove</button>
           </div>
         </div>`).join("") : `<p class="text-sm text-ink/40 mb-2">No staff yet.</p>`}
       <div class="space-y-2 mt-3">
@@ -788,7 +780,7 @@ async function xShowActivity() {
     <h2 class="font-display text-xl font-extrabold mb-2">Activity log</h2>
     <div style="max-height:55vh;overflow-y:auto">${rows.length ? rows.map(r => `
       <div class="py-2 border-b border-black/5 last:border-0 text-sm">
-        <div class="flex justify-between gap-2"><span class="font-medium">${escapeHtml(r.action)}</span><span class="text-xs text-ink/45 flex-shrink-0">${new Date(r.at).toLocaleString()}</span></div>
+        <div class="flex justify-between gap-2"><span class="font-medium">${escapeHtml(r.action)}</span><span class="text-xs text-ink/45 flex-shrink-0">${dbDate(r.at).toLocaleString()}</span></div>
         <div class="text-xs text-ink/50">${escapeHtml(r.actor || "")}${r.detail ? " · " + escapeHtml(r.detail) : ""}</div>
       </div>`).join("") : `<div class="text-center py-8 text-ink/40">Nothing yet.</div>`}</div>
     <button onclick="posCloseSheet()" class="w-full py-2.5 rounded-xl border border-black/10 font-semibold mt-3">Close</button>`);
@@ -866,7 +858,7 @@ function xMakeRecoveryCodes() {
       <h2 class="font-display text-xl font-extrabold mb-1">Your recovery codes</h2>
       <p class="text-sm text-danger mb-3">Write these down now. They are shown only once.</p>
       <div class="grid grid-cols-2 gap-2 font-mono text-center">${r.codes.map(c => `<div class="bg-black/5 rounded-lg py-2 text-sm font-semibold">${c}</div>`).join("")}</div>
-      <button onclick="navigator.clipboard && navigator.clipboard.writeText('${r.codes.join(" ")}').then(() => toast('Copied'))" class="w-full py-2.5 rounded-xl bg-primary-light text-primary-dark font-semibold mt-3">Copy all</button>
+      <button onclick="navigator.clipboard && navigator.clipboard.writeText(${jsArg(r.codes.join(" "))}).then(() => toast('Copied'))" class="w-full py-2.5 rounded-xl bg-primary-light text-primary-dark font-semibold mt-3">Copy all</button>
       <button onclick="posCloseSheet(); render()" class="w-full py-2.5 rounded-xl border border-black/10 font-semibold mt-2">I wrote them down</button>`), 80);
   } });
 }
@@ -906,8 +898,8 @@ function xRvListHtml() {
       <div class="flex items-start justify-between gap-3">
         <div>
           <div class="font-medium">${escapeHtml(r.product_name || "Item")}</div>
-          <div class="text-xs text-ink/45">${r.quantity} units · sold ${new Date(r.sold_at).toLocaleString()}</div>
-          <div class="text-xs text-ink/45">Reversed ${new Date(r.reversed_at).toLocaleString()}${r.reason ? ` · ${escapeHtml(r.reason)}` : ""}</div>
+          <div class="text-xs text-ink/45">${r.quantity} units · sold ${dbDate(r.sold_at).toLocaleString()}</div>
+          <div class="text-xs text-ink/45">Reversed ${dbDate(r.reversed_at).toLocaleString()}${r.reason ? ` · ${escapeHtml(r.reason)}` : ""}</div>
         </div>
         <div class="text-right" style="flex-shrink:0">
           <div class="font-semibold text-danger">${formatMoney(r.total_amount)}</div>
