@@ -489,8 +489,8 @@ function posWaitingHint(p) {
   const name = { moniepoint: "Moniepoint", opay: "OPay" }[p.provider] || "";
   if (p.provider !== "none") {
     if (p.push_note) return { warn: true, text: p.push_note };
-    if (p.method === "transfer") return { warn: false, text: `Sent to ${name} terminal ${p.terminal_serial}. The customer picks transfer on the terminal.` };
-    return { warn: false, text: p.provider === "moniepoint" ? `Sent to ${name} terminal ${p.terminal_serial}. The customer taps or inserts the card.` : `Sent to ${name} terminal ${p.terminal_serial}. The customer pays on the terminal.` };
+    if (p.method === "transfer") return { warn: false, text: `Sent to ${name} terminal ${escapeHtml(p.terminal_serial)}. The customer picks transfer on the terminal.` };
+    return { warn: false, text: p.provider === "moniepoint" ? `Sent to ${name} terminal ${escapeHtml(p.terminal_serial)}. The customer taps or inserts the card.` : `Sent to ${name} terminal ${escapeHtml(p.terminal_serial)}. The customer pays on the terminal.` };
   }
   return { warn: false, text: p.method === "card"
     ? "Charge the customer on your POS terminal. Tap Payment received when it goes through."
@@ -1038,4 +1038,3 @@ new MutationObserver(() => {
   const card = posEl("pos-settings");
   if (card && !card.dataset.ready) { card.dataset.ready = "1"; posSettingsReady(); }
 }).observe(document.getElementById("app") || document.body, { childList: true, subtree: true });
-
