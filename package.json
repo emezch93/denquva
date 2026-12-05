@@ -1,0 +1,12 @@
+{
+  "name": "denquva",
+  "private": true,
+  "description": "Denquva: stock, sales and credit for shop owners. Static frontend plus a Cloudflare Worker (server/worker.js).",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "check": "node --check server/worker.js && for f in js/*.js service-worker.js; do node --check $f || exit 1; done",
+    "test": "npm run check && node tests/hardware-pos-smoke.mjs && node tests/business-insights-smoke.mjs && node tests/offline-queue-smoke.mjs && node tests/isolation-smoke.mjs && node tests/xss-smoke.mjs"
+  },
+  "devDependencies": { "jsdom": "^31.0.1" }
+}
