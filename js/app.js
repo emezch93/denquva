@@ -209,6 +209,31 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+// The database stores times as UTC text such as "2026-11-20 10:00:00" with no
+// zone. Browsers read that as local time, which showed Lagos sales an hour
+// early. This reads it as UTC, and leaves full ISO times and dates alone.
+function dbDate(value) {
+  if (value instanceof Date) return value;
+  const v = String(value ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v)) return new Date(v.replace(" ", "T") + "Z");
+  return new Date(v);
+}
+
+// A value passed as an argument inside an inline handler, for example
+// onclick="fn(${jsArg(name)})". JSON makes it a safe JS string and
+// escapeHtml makes it safe inside the HTML attribute.
+function jsArg(value) {
+  return escapeHtml(JSON.stringify(String(value ?? "")));
+}
+
+// Image addresses go inside style="background-image:url('...')". Only allow
+// web, data and blob images, and drop anything that could close the quote.
+function safeCssUrl(value) {
+  const v = String(value ?? "").trim();
+  if (!/^(https?:\/\/|data:image\/|blob:)/i.test(v)) return "";
+  return escapeHtml(v.replace(/['"()\\\s]/g, (c) => encodeURIComponent(c)));
+}
+
 function formatMoney(n) {
   const code = shopSettings?.currency_code || "NGN";
   const currency = CURRENCIES[code] || CURRENCIES.NGN;
@@ -439,7 +464,7 @@ const Api = {
       if (!range || range === "all") return sampleSales;
       const now = new Date();
       return sampleSales.filter(s => {
-        const d = new Date(s.sold_at);
+        const d = dbDate(s.sold_at);
         if (range === "today") return d.toDateString() === now.toDateString();
         if (range === "week") return (now - d) / 86400000 <= 7;
         if (range === "month") return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
@@ -577,11 +602,11 @@ const Api = {
   async getDashboard() {
     if (USE_SAMPLE_DATA) {
       const today = new Date().toDateString();
-      const todaySales = sampleSales.filter(s => new Date(s.sold_at).toDateString() === today);
+      const todaySales = sampleSales.filter(s => dbDate(s.sold_at).toDateString() === today);
       const thirtyDaysAgo = Date.now() - 30 * 86400000;
       const tallies = new Map();
       for (const s of sampleSales) {
-        if (new Date(s.sold_at).getTime() < thirtyDaysAgo) continue;
+        if (dbDate(s.sold_at).getTime() < thirtyDaysAgo) continue;
         const entry = tallies.get(s.product_id) || { product_id: s.product_id, product_name: s.product_name, units_sold: 0 };
         entry.units_sold += s.quantity;
         tallies.set(s.product_id, entry);
@@ -896,7 +921,7 @@ function renderNav() {
   const bottom = document.getElementById("bottom-nav");
   sidebar.innerHTML = NAV_ITEMS.map(item => `
     <div class="nav-item ${currentView === item.id ? "active" : ""}" onclick="setView('${item.id}')" title="${item.hint}">
-      <span>${item.icon}</span><span>${item.label}</span>
+      <span>${item.icon}</span><span>${escapeHtml(item.label)}</span>
     </div>`).join("");
   bottom.innerHTML = NAV_ITEMS.map(item => `
     <div class="bottom-nav-item ${currentView === item.id ? "active" : ""}" onclick="setView('${item.id}')" title="${item.hint}">
@@ -1160,7 +1185,7 @@ async function render() {
       return;
     }
     app.classList.remove("is-stale");
-    app.innerHTML = `<div class="text-center py-16"><p class="text-danger mb-4">Something went wrong: ${err.message}</p><button onclick="render()" class="bg-primary text-white font-semibold px-5 py-2.5 rounded-xl">Retry</button></div>`;
+    app.innerHTML = `<div class="text-center py-16"><p class="text-danger mb-4">Something went wrong: ${escapeHtml(err.message)}</p><button onclick="render()" class="bg-primary text-white font-semibold px-5 py-2.5 rounded-xl">Retry</button></div>`;
   }
 }
 
@@ -1592,7 +1617,7 @@ function saleRowHtml(s) {
   return `
         <div onclick="openSaleDetail(${s.id})" class="flex items-center justify-between py-2.5 border-b border-black/5 last:border-0 cursor-pointer active:bg-black/5 rounded-lg px-1 -mx-1">
           <div>
-            <div class="font-medium">${s.product_name}</div>
+            <div class="font-medium">${escapeHtml(s.product_name)}</div>
             <div class="text-xs text-ink/45">${s.quantity} units</div>
           </div>
           <div class="font-semibold">${formatMoney(s.total_amount)}</div>
@@ -1611,7 +1636,7 @@ async function ViewDashboard() {
   const lowStockHtml = d.low_stock_products.length
     ? d.low_stock_products.map(p => `
         <div class="flex items-center justify-between py-2.5 border-b border-black/5 last:border-0">
-          <span>${p.name}</span>
+          <span>${escapeHtml(p.name)}</span>
           <span class="text-xs font-semibold text-danger bg-danger-light px-2 py-1 rounded-full">${p.quantity} left</span>
         </div>`).join("")
     : `<div class="text-sm text-ink/40 py-4 text-center">Nothing running low. Nice.</div>`;
@@ -1710,7 +1735,7 @@ async function ViewProducts() {
 function productCard(p, archivedView = false) {
   const isLow = p.quantity <= p.low_stock_threshold;
   const thumb = p.image_url
-    ? `<div class="product-thumb bg-cover bg-center" style="background-image:url('${p.image_url}')"></div>`
+    ? `<div class="product-thumb bg-cover bg-center" style="background-image:url('${safeCssUrl(p.image_url)}')"></div>`
     : `<div class="product-thumb bg-black/5 flex items-center justify-center text-ink/30"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></div>`;
   return `
     <div class="relative overflow-hidden rounded-2xl">
@@ -1726,8 +1751,8 @@ function productCard(p, archivedView = false) {
         <div class="flex items-start gap-2.5">
           ${thumb}
           <div class="min-w-0 flex-1">
-            <div class="font-display font-bold text-sm product-name">${p.name}</div>
-            <div class="text-xs text-ink/45 truncate">${p.category || "Uncategorized"}</div>
+            <div class="font-display font-bold text-sm product-name">${escapeHtml(p.name)}</div>
+            <div class="text-xs text-ink/45 truncate">${escapeHtml(p.category || "Uncategorized")}</div>
           </div>
         </div>
         <div class="flex items-end justify-between gap-2">
@@ -1809,21 +1834,21 @@ function openProductForm(id) {
     <div class="space-y-3">
       <div class="flex items-center gap-3">
         <div id="product-photo-preview" class="w-14 h-14 rounded-xl bg-black/5 bg-cover bg-center flex items-center justify-center text-ink/30 flex-shrink-0"
-          style="${product?.image_url ? `background-image:url('${product.image_url}')` : ""}">${product?.image_url ? "" : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`}</div>
+          style="${product?.image_url ? `background-image:url('${safeCssUrl(product.image_url)}')` : ""}">${product?.image_url ? "" : `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>`}</div>
         <div class="flex flex-col items-start gap-1">
           <label id="product-photo-label" class="text-sm font-semibold text-primary cursor-pointer">${product?.image_url ? "Change photo" : "Add photo"}<input type="file" accept="image/*" class="hidden" onchange="onProductPhotoSelected(event)" /></label>
           <button type="button" id="product-photo-remove" onclick="removeProductPhoto()" class="text-xs font-semibold text-danger ${product?.image_url ? "" : "hidden"}">Remove photo</button>
         </div>
       </div>
-      <input id="pf-name" placeholder="Product name" value="${product?.name || ""}" class="w-full border border-black/10 rounded-xl px-3 py-2.5" />
+      <input id="pf-name" placeholder="Product name" value="${escapeHtml(product?.name || "")}" class="w-full border border-black/10 rounded-xl px-3 py-2.5" />
       <div class="flex gap-2">
-        <input id="pf-desc" placeholder="Description" value="${product?.description || ""}" class="flex-1 border border-black/10 rounded-xl px-3 py-2.5" />
+        <input id="pf-desc" placeholder="Description" value="${escapeHtml(product?.description || "")}" class="flex-1 border border-black/10 rounded-xl px-3 py-2.5" />
         <button onclick="generateAIDescription()" class="text-xs bg-primary-light text-primary-dark font-semibold px-3 rounded-xl whitespace-nowrap flex items-center gap-1"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>AI</button>
       </div>
       <div class="grid grid-cols-2 gap-2">
-        <input id="pf-category" placeholder="Category" value="${product?.category || ""}" class="border border-black/10 rounded-xl px-3 py-2.5" />
+        <input id="pf-category" placeholder="Category" value="${escapeHtml(product?.category || "")}" class="border border-black/10 rounded-xl px-3 py-2.5" />
         <div class="flex gap-1 min-w-0">
-          <input id="pf-sku" placeholder="SKU or barcode" value="${product?.sku || ""}" class="min-w-0 flex-1 border border-black/10 rounded-xl px-3 py-2.5" />
+          <input id="pf-sku" placeholder="SKU or barcode" value="${escapeHtml(product?.sku || "")}" class="min-w-0 flex-1 border border-black/10 rounded-xl px-3 py-2.5" />
           <button type="button" onclick="posScanIntoSku()" title="Scan barcode" class="pos-cam-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg></button>
         </div>
       </div>
@@ -1952,7 +1977,7 @@ function openSellModal(productId) {
 function renderSellModal(productId) {
   const p = cachedProducts.find(p => p.id === productId);
   document.getElementById("sell-modal-body").innerHTML = `
-    <h2 class="font-display text-xl font-extrabold mb-1">${p.name}</h2>
+    <h2 class="font-display text-xl font-extrabold mb-1">${escapeHtml(p.name)}</h2>
     <p class="text-sm text-ink/50 mb-4">${p.quantity} units available · ${formatMoney(p.selling_price)} each</p>
     <div class="flex items-center justify-center gap-5 mb-4">
       <div class="qty-btn" onclick="changeSellQty(${productId}, -1)">−</div>
@@ -2037,7 +2062,7 @@ function renderMultiSaleModal() {
   const suggestionChips = multiSaleTopProducts
     .filter(tp => tp.product_id && !multiSaleCart.has(tp.product_id) && multiSaleProducts.some(p => p.id === tp.product_id))
     .slice(0, 6)
-    .map(tp => `<button onclick="addToMultiSaleCart(${tp.product_id})" class="bg-primary-light text-primary-dark text-xs font-semibold px-3 py-1.5 rounded-full whitespace-nowrap">+ ${tp.product_name}</button>`)
+    .map(tp => `<button onclick="addToMultiSaleCart(${tp.product_id})" class="bg-primary-light text-primary-dark text-xs font-semibold px-3 py-1.5 rounded-full whitespace-nowrap">+ ${escapeHtml(tp.product_name)}</button>`)
     .join("");
 
   const productListHtml = filtered.length
@@ -2047,7 +2072,7 @@ function renderMultiSaleModal() {
         return `
         <div class="picker-tile">
           <div class="min-w-0">
-            <div class="font-medium text-sm truncate">${p.name}</div>
+            <div class="font-medium text-sm truncate">${escapeHtml(p.name)}</div>
             <div class="text-xs text-ink/45">${formatMoney(p.selling_price)} · ${p.quantity} left</div>
           </div>
           <button onclick="addToMultiSaleCart(${p.id})" ${outOfStock ? "disabled" : ""}
@@ -2065,7 +2090,7 @@ function renderMultiSaleModal() {
         return `
         <div class="flex items-center justify-between gap-2 py-2 border-b border-black/5 last:border-0">
           <div class="min-w-0 flex-1">
-            <div class="font-medium truncate">${p.name}</div>
+            <div class="font-medium truncate">${escapeHtml(p.name)}</div>
             <div class="text-xs text-ink/45">${formatMoney(p.selling_price * qty)}</div>
           </div>
           <div class="flex items-center gap-2 flex-shrink-0">
@@ -2182,7 +2207,7 @@ async function confirmMultiSale() {
 function openStockModal(productId) {
   const p = cachedProducts.find(p => p.id === productId);
   document.getElementById("stock-modal-body").innerHTML = `
-    <h2 class="font-display text-xl font-extrabold mb-1">Add stock — ${p.name}</h2>
+    <h2 class="font-display text-xl font-extrabold mb-1">Add stock — ${escapeHtml(p.name)}</h2>
     <p class="text-sm text-ink/50 mb-4">Current stock: ${p.quantity}</p>
     <div class="space-y-3">
       <input id="as-qty" type="number" placeholder="Quantity to add" class="w-full border border-black/10 rounded-xl px-3 py-2.5" />
@@ -2268,7 +2293,7 @@ function showFooterInfo(key) {
   const info = FOOTER_INFO[key];
   if (!info) return;
   document.getElementById("info-modal-body").innerHTML = `
-    <h2 class="font-display text-xl font-extrabold mb-3">${info.title}</h2>
+    <h2 class="font-display text-xl font-extrabold mb-3">${escapeHtml(info.title)}</h2>
     <p class="text-sm text-ink/70 leading-relaxed whitespace-pre-line">${info.body}</p>
     <button onclick="closeModal('info-modal')" class="w-full bg-primary text-white font-semibold py-2.5 rounded-xl mt-5">Close</button>
   `;
@@ -2300,8 +2325,8 @@ async function ViewSales() {
     ? visibleSales.map(s => `
         <div onclick="openSaleDetail(${s.id})" class="flex items-center justify-between py-3 border-b border-black/5 last:border-0 cursor-pointer active:bg-black/5 rounded-lg px-1 -mx-1">
           <div>
-            <div class="font-medium">${s.product_name}</div>
-            <div class="text-xs text-ink/45">${new Date(s.sold_at).toLocaleString()} · ${s.quantity} units</div>
+            <div class="font-medium">${escapeHtml(s.product_name)}</div>
+            <div class="text-xs text-ink/45">${dbDate(s.sold_at).toLocaleString()} · ${s.quantity} units</div>
           </div>
           <div class="text-right">
             <div class="font-semibold">${formatMoney(s.total_amount)}</div>
@@ -2356,13 +2381,13 @@ function openSaleDetail(saleId) {
       <button onclick="closeModal('sale-detail-modal')" class="text-ink/40 text-xl leading-none">✕</button>
     </div>
     <div class="space-y-3 text-sm">
-      <div class="flex justify-between"><span class="text-ink/50">Product</span><span class="font-semibold text-right">${s.product_name}</span></div>
+      <div class="flex justify-between"><span class="text-ink/50">Product</span><span class="font-semibold text-right">${escapeHtml(s.product_name)}</span></div>
       <div class="flex justify-between"><span class="text-ink/50">Quantity</span><span class="font-semibold">${s.quantity}</span></div>
       <div class="flex justify-between"><span class="text-ink/50">Unit price</span><span class="font-semibold">${formatMoney(s.unit_price)}</span></div>
       ${isStaff() ? "" : `<div class="flex justify-between"><span class="text-ink/50">Unit cost</span><span class="font-semibold">${formatMoney(s.unit_cost)}</span></div>`}
       <div class="flex justify-between border-t border-black/10 pt-3"><span class="text-ink/50">Total amount</span><span class="font-bold">${formatMoney(s.total_amount)}</span></div>
       ${isStaff() ? "" : `<div class="flex justify-between"><span class="text-ink/50">Estimated profit</span><span class="font-semibold text-primary">${formatMoney(s.estimated_profit)}</span></div>`}
-      <div class="flex justify-between border-t border-black/10 pt-3"><span class="text-ink/50">Date & time</span><span class="font-semibold text-right">${new Date(s.sold_at).toLocaleString()}</span></div>
+      <div class="flex justify-between border-t border-black/10 pt-3"><span class="text-ink/50">Date & time</span><span class="font-semibold text-right">${dbDate(s.sold_at).toLocaleString()}</span></div>
     </div>
     <button onclick="openReverseSheetById(${s.id})" class="w-full mt-5 py-2.5 rounded-xl bg-danger-light text-danger font-semibold">Reverse this sale</button>
     <button onclick="closeModal('sale-detail-modal')" class="w-full mt-2 py-2.5 rounded-xl border border-black/10 font-semibold">Close</button>
@@ -2395,7 +2420,7 @@ async function ViewCredit() {
     .map(([key, label]) => `<option value="${key}" ${creditSortKey === key ? "selected" : ""}>${label}</option>`).join("");
 
   const rows = sales.length ? sales.map(s => {
-    const itemsSummary = (s.items || []).map(i => `${i.product_name} x${i.quantity}`).join(", ");
+    const itemsSummary = (s.items || []).map(i => `${escapeHtml(i.product_name)} x${i.quantity}`).join(", ");
     return `
     <div onclick="openCreditDetail(${s.id})" class="flex items-start gap-3 py-3 border-b border-black/5 last:border-0 cursor-pointer active:bg-black/5 rounded-lg px-1 -mx-1">
       ${s.status === "pending"
@@ -2403,11 +2428,11 @@ async function ViewCredit() {
         : `<div class="w-4"></div>`}
       <div class="flex-1 min-w-0">
         <div class="flex items-center justify-between gap-2">
-          <div class="font-medium truncate">${s.customer_name}</div>
+          <div class="font-medium truncate">${escapeHtml(s.customer_name)}</div>
           <span class="text-xs font-semibold px-2 py-0.5 rounded-full flex-shrink-0 ${s.status === "paid" ? "bg-primary-light text-primary-dark" : "bg-amber-light text-amber-dark"}">${s.status === "paid" ? "Paid" : "Pending"}</span>
         </div>
         <div class="text-xs text-ink/45 truncate">${itemsSummary}</div>
-        <div class="text-xs text-ink/45">${new Date(s.purchase_date).toLocaleString()}${s.discount > 0 ? ` · ${formatMoney(s.discount)} discount` : ""}</div>
+        <div class="text-xs text-ink/45">${dbDate(s.purchase_date).toLocaleString()}${s.discount > 0 ? ` · ${formatMoney(s.discount)} discount` : ""}</div>
       </div>
       <div class="text-right flex-shrink-0">
         <div class="font-semibold">${formatMoney(s.total_price)}</div>
@@ -2528,7 +2553,7 @@ function renderCreditSaleModal() {
         return `
         <div class="picker-tile">
           <div class="min-w-0">
-            <div class="font-medium text-sm truncate">${p.name}</div>
+            <div class="font-medium text-sm truncate">${escapeHtml(p.name)}</div>
             <div class="text-xs text-ink/45">${formatMoney(p.selling_price)} · ${p.quantity} left</div>
           </div>
           <button onclick="addToCreditSaleCart(${p.id})" ${outOfStock ? "disabled" : ""}
@@ -2546,7 +2571,7 @@ function renderCreditSaleModal() {
         return `
         <div class="flex items-center justify-between gap-2 py-2 border-b border-black/5 last:border-0">
           <div class="min-w-0 flex-1">
-            <div class="font-medium truncate">${p.name}</div>
+            <div class="font-medium truncate">${escapeHtml(p.name)}</div>
             <div class="text-xs text-ink/45">${formatMoney(p.selling_price * qty)}</div>
           </div>
           <div class="flex items-center gap-2 flex-shrink-0">
@@ -2661,7 +2686,7 @@ let aiMessages = [
 async function ViewAI() {
   const bubbles = aiMessages.map((m, i) => `
     <div class="flex ${m.role === "user" ? "justify-end" : "justify-start"} mb-3">
-      <div data-msg-index="${i}" class="max-w-[80%] px-4 py-2.5 rounded-2xl text-sm ${m.role === "user" ? "bg-primary text-white" : "bg-surface border border-black/10"}">${m.text}</div>
+      <div data-msg-index="${i}" class="max-w-[80%] px-4 py-2.5 rounded-2xl text-sm ${m.role === "user" ? "bg-primary text-white" : "bg-surface border border-black/10"}">${escapeHtml(m.text)}</div>
     </div>`).join("");
   const documents = USE_SAMPLE_DATA ? [] : await Api.listDocuments();
   cachedDocuments = documents;
@@ -2671,7 +2696,7 @@ async function ViewAI() {
     <div class="card p-4 mb-3 min-h-[50vh] flex flex-col justify-end" id="ai-thread">${bubbles}</div>
     ${pendingAttachment ? `
       <div class="flex items-center justify-between bg-primary-light text-primary-dark text-xs font-medium rounded-full px-3 py-2 mb-2">
-        <span class="flex items-center gap-1.5"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>${pendingAttachment.name}</span>
+        <span class="flex items-center gap-1.5"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>${escapeHtml(pendingAttachment.name)}</span>
         <button onclick="clearAttachment()" class="font-bold">✕</button>
       </div>
     ` : ""}
@@ -2707,14 +2732,14 @@ async function ViewAI() {
         <div class="border-b border-black/5 last:border-0 py-2">
           <div class="flex items-start justify-between gap-2 cursor-pointer" onclick="toggleDocumentExpanded(${d.id})">
             <div>
-              <div class="text-sm font-medium">${d.label || d.vendor || d.document_type || "Document"}</div>
-              <div class="text-xs text-ink/45">${d.document_type || ""}${d.amount ? " · " + formatMoney(d.amount) : ""}${d.document_date ? " · " + d.document_date : ""}</div>
+              <div class="text-sm font-medium">${escapeHtml(d.label || d.vendor || d.document_type || "Document")}</div>
+              <div class="text-xs text-ink/45">${escapeHtml(d.document_type || "")}${d.amount ? " · " + formatMoney(d.amount) : ""}${d.document_date ? " · " + d.document_date : ""}</div>
             </div>
             <span class="text-xs text-ink/30 flex-shrink-0">${expandedDocumentId === d.id ? "▲" : "▼"}</span>
           </div>
           ${expandedDocumentId === d.id ? `
             <div class="mt-2 pl-1 space-y-2">
-              <p class="text-sm text-ink/70">${d.summary}</p>
+              <p class="text-sm text-ink/70">${escapeHtml(d.summary)}</p>
               <p class="text-xs text-ink/40">No original file is kept, only what was read from it, so this is the full record.</p>
               ${documentLineItemsHtml(d)}
               <div class="flex gap-2 flex-wrap">
@@ -3019,7 +3044,7 @@ function openDebtDetail(id) {
 
   const payments = (d.payments || []).map(p => `
     <div class="flex justify-between py-1.5 border-b border-black/5 last:border-0 text-sm">
-      <span>${new Date(p.paid_at).toLocaleDateString()}${p.note ? ` <span class="text-ink/40">${escapeHtml(p.note)}</span>` : ""}</span>
+      <span>${dbDate(p.paid_at).toLocaleDateString()}${p.note ? ` <span class="text-ink/40">${escapeHtml(p.note)}</span>` : ""}</span>
       <span class="font-medium">${formatMoney(p.amount)}</span>
     </div>`).join("");
 
@@ -3037,7 +3062,7 @@ function openDebtDetail(id) {
       <div class="flex justify-between"><span class="text-ink/50">Balance</span><span class="font-semibold ${d.status === "pending" ? "text-danger" : "text-primary"}">${d.status === "pending" ? formatMoney(d.balance) : "Settled"}</span></div>
       <div class="flex justify-between border-t border-black/10 pt-3"><span class="text-ink/50">Owed since</span><span class="font-semibold text-right">${formatDay(d.debt_date)}</span></div>
       ${d.due_date ? `<div class="flex justify-between"><span class="text-ink/50">Due date</span><span class="font-semibold text-right ${late ? "text-danger" : ""}">${formatDay(d.due_date)}</span></div>` : ""}
-      ${d.paid_at ? `<div class="flex justify-between"><span class="text-ink/50">Settled on</span><span class="font-semibold text-right">${new Date(d.paid_at).toLocaleDateString()}</span></div>` : ""}
+      ${d.paid_at ? `<div class="flex justify-between"><span class="text-ink/50">Settled on</span><span class="font-semibold text-right">${dbDate(d.paid_at).toLocaleDateString()}</span></div>` : ""}
     </div>
 
     <div class="mt-4">
@@ -3150,11 +3175,11 @@ function renderReviewItemsHtml(direction) {
     <div class="mt-2 space-y-3 bg-black/5 rounded-xl p-3">
       ${reviewItems.map((item, i) => `
         <div>
-          <p class="text-xs text-ink/50 mb-1">"${item.description}" on the document</p>
+          <p class="text-xs text-ink/50 mb-1">"${escapeHtml(item.description)}" on the document</p>
           <div class="flex items-center gap-2 flex-wrap">
             <select id="review-product-${i}" class="flex-1 min-w-[140px] border border-black/10 rounded-lg px-2 py-1.5 text-xs bg-white">
               <option value="">— no match, skip —</option>
-              ${reviewProductsCache.map((p) => `<option value="${p.id}" ${guessProductMatch(item.description) === p.id ? "selected" : ""}>${p.name}</option>`).join("")}
+              ${reviewProductsCache.map((p) => `<option value="${p.id}" ${guessProductMatch(item.description) === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}
             </select>
             <input id="review-qty-${i}" type="number" value="${item.quantity}" class="w-16 border border-black/10 rounded-lg px-2 py-1.5 text-xs" />
             <select id="review-direction-${i}" class="border border-black/10 rounded-lg px-2 py-1.5 text-xs bg-white">
@@ -3349,12 +3374,12 @@ async function ViewSettings() {
         ${shops.map(sh => `
           <div class="flex items-center justify-between py-2 border-b border-black/5 last:border-0">
             <div>
-              <div class="font-medium">${sh.shop_name}${String(sh.id) === activeShopId ? " (current)" : ""}</div>
+              <div class="font-medium">${escapeHtml(sh.shop_name)}${String(sh.id) === activeShopId ? " (current)" : ""}</div>
             </div>
             <div class="flex gap-2">
               ${String(sh.id) !== activeShopId ? `<button onclick="switchShop(${sh.id})" class="text-xs bg-primary-light text-primary-dark font-semibold px-3 py-1.5 rounded-full">Switch</button>` : ""}
               <button onclick="duplicateShopFlow(${sh.id})" class="text-xs bg-black/5 font-semibold px-3 py-1.5 rounded-full">Duplicate</button>
-              ${!sh.is_owner ? `<button onclick="deleteShopFlow(${sh.id}, '${sh.shop_name.replace(/'/g, "\\'")}')" class="text-xs bg-danger-light text-danger font-semibold px-3 py-1.5 rounded-full">Delete</button>` : ""}
+              ${!sh.is_owner ? `<button onclick="deleteShopFlow(${sh.id}, ${jsArg(sh.shop_name)})" class="text-xs bg-danger-light text-danger font-semibold px-3 py-1.5 rounded-full">Delete</button>` : ""}
             </div>
           </div>
         `).join("")}
@@ -3366,7 +3391,7 @@ async function ViewSettings() {
     <div class="card p-4 space-y-3">
       <div class="flex items-center gap-3">
         <div id="logo-preview" class="w-14 h-14 rounded-full bg-black/5 bg-cover bg-center flex items-center justify-center text-ink/30 overflow-hidden"
-          style="${s.logo_url ? `background-image:url('${s.logo_url}')` : ""}">${s.logo_url ? "" : `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7h20"/><path d="M19 7V4a1 1 0 0 0-1-1H6a1 1 0 0 0-1 1v3"/><path d="M4 7v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><path d="M8 14h8"/></svg>`}</div>
+          style="${s.logo_url ? `background-image:url('${safeCssUrl(s.logo_url)}')` : ""}">${s.logo_url ? "" : `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7h20"/><path d="M19 7V4a1 1 0 0 0-1-1H6a1 1 0 0 0-1 1v3"/><path d="M4 7v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7"/><path d="M8 14h8"/></svg>`}</div>
         <div class="flex flex-col items-start gap-1">
           <label id="logo-label" class="text-sm font-semibold text-primary cursor-pointer">${s.logo_url ? "Change logo" : "Add logo"}<input type="file" accept="image/*" class="hidden" onchange="onLogoSelected(event)" /></label>
           <button type="button" id="logo-remove" onclick="removeLogo()" class="text-xs font-semibold text-danger ${s.logo_url ? "" : "hidden"}">Remove logo</button>
@@ -3374,17 +3399,17 @@ async function ViewSettings() {
       </div>
       <div>
         <label class="text-xs text-ink/50">Business name</label>
-        <input id="set-name" value="${s.business_name || ""}" class="w-full border border-black/10 rounded-xl px-3 py-2.5 mt-1" />
+        <input id="set-name" value="${escapeHtml(s.business_name || "")}" class="w-full border border-black/10 rounded-xl px-3 py-2.5 mt-1" />
       </div>
       <div>
         <label class="text-xs text-ink/50">Business description</label>
-        <input id="set-desc" value="${s.business_description || ""}" class="w-full border border-black/10 rounded-xl px-3 py-2.5 mt-1" />
+        <input id="set-desc" value="${escapeHtml(s.business_description || "")}" class="w-full border border-black/10 rounded-xl px-3 py-2.5 mt-1" />
       </div>
       <div>
         <label class="text-xs text-ink/50">Currency</label>
         <select id="set-currency" class="w-full border border-black/10 rounded-xl px-3 py-2.5 mt-1 bg-white">
           ${Object.entries(CURRENCIES).map(([code, c]) => `
-            <option value="${code}" ${((s.currency_code || "NGN") === code) ? "selected" : ""}>${code} — ${c.symbol} ${c.name}</option>
+            <option value="${code}" ${((s.currency_code || "NGN") === code) ? "selected" : ""}>${code} — ${c.symbol} ${escapeHtml(c.name)}</option>
           `).join("")}
         </select>
       </div>
@@ -3622,7 +3647,7 @@ async function downloadReport() {
     rows.push(["SALES"]);
     rows.push(["Date", "Time", "Product", "Quantity", "Unit price", "Total", "Estimated profit/loss"]);
     sales.forEach(s => {
-      const d = new Date(s.sold_at);
+      const d = dbDate(s.sold_at);
       rows.push([d.toLocaleDateString(), d.toLocaleTimeString(), s.product_name, s.quantity, s.unit_price, s.total_amount, s.estimated_profit]);
     });
 
@@ -3696,7 +3721,7 @@ function showFileSelection(inputId) {
   const files = Array.from(input.files || []);
   if (!files.length) { info.innerHTML = ""; return; }
 
-  const names = files.map((f) => f.name).join(", ");
+  const names = files.map((f) => escapeHtml(f.name)).join(", ");
   info.innerHTML = `
     <div class="flex items-center justify-between gap-2 bg-black/5 rounded-lg px-3 py-2 mb-2 text-xs">
       <span class="truncate">${names}</span>
@@ -3831,7 +3856,7 @@ async function runBulkImport() {
     bulkImportPending = { type, rows, fileName: file.name };
     importPanel("import-review", `
       <div class="bg-primary-light text-primary-dark text-sm rounded-xl p-3 mt-3">
-        <p class="mb-2">Ready to import ${rows.length} ${IMPORT_TYPE_LABELS[type]} row${rows.length === 1 ? "" : "s"} from ${file.name}. Nothing is saved until you confirm.</p>
+        <p class="mb-2">Ready to import ${rows.length} ${IMPORT_TYPE_LABELS[type]} row${rows.length === 1 ? "" : "s"} from ${escapeHtml(file.name)}. Nothing is saved until you confirm.</p>
         <div class="flex gap-2">
           <button onclick="cancelBulkImport()" class="flex-1 bg-white font-semibold py-2 rounded-lg text-sm border border-black/10">Cancel</button>
           <button onclick="confirmBulkImport()" class="flex-1 bg-primary text-white font-semibold py-2 rounded-lg text-sm">Import ${rows.length} rows</button>
@@ -3944,7 +3969,7 @@ function renderSmartImportReview() {
   const neededFields = new Set();
   mappedRows.forEach((row) => rowMissingFields(row, smartImportState).forEach((f) => neededFields.add(f)));
 
-  const fileTag = smartImportTotalFiles > 1 ? ` from ${smartImportState.fileName}` : "";
+  const fileTag = smartImportTotalFiles > 1 ? ` from ${escapeHtml(smartImportState.fileName)}` : "";
 
   if (neededFields.size === 0) {
     container.innerHTML = `
@@ -3982,7 +4007,7 @@ function renderSmartImportReview() {
             if (missing.length === 0) return "";
             const label = row.name || row.product_name || row.sku || `Row ${i + 1}`;
             return `<tr>
-              <td class="p-1 border-b border-black/5">${label}</td>
+              <td class="p-1 border-b border-black/5">${escapeHtml(label)}</td>
               ${fieldsList.map((f) => `<td class="p-1 border-b border-black/5">
                 ${missing.includes(f) ? `<input id="smart-row-${i}-${f}" class="w-20 border border-black/10 rounded px-1 py-1" />` : `<span class="text-ink/30">—</span>`}
               </td>`).join("")}
@@ -4129,4 +4154,3 @@ if (!navigator.onLine) document.getElementById("offline-pill").classList.remove(
 
 render();
 warmLibsWhenIdle();
-
