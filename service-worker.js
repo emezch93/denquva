@@ -1,4 +1,4 @@
-const CACHE_NAME = "denquva-shell-v46";
+const CACHE_NAME = "denquva-shell-v47";
 const RUNTIME_CACHE = "denquva-runtime-v5";
 const SHELL_FILES = [
   "./",
@@ -100,6 +100,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   const sameOrigin = url.origin === self.location.origin;
   if (!sameOrigin && !RUNTIME_HOSTS.includes(url.hostname)) return; // API and everything else goes straight to network
+
+  // The platform admin page is never cached or swapped for the app shell.
+  if (/\/(js\/)?admin(\.html|\.js)?$/.test(url.pathname)) return;
 
   if (request.mode === "navigate") {
     const page = url.pathname.endsWith("/delivery.html") ? "./delivery.html" : "./index.html";

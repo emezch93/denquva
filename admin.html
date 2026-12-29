@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://denquva-api.emezch93.workers.dev https://world.openfoodfacts.org https://cdn.jsdelivr.net https://challenges.cloudflare.com">
+<title>Denquva Admin</title>
+<style>
+body{margin:0;background:#FAF7F1;color:#16241D;font-family:Inter,system-ui,sans-serif}
+header{background:#0B5038;color:#fff;padding:1rem;display:flex;justify-content:space-between}
+header a{color:#fff}
+main{max-width:46rem;margin:auto;padding:1rem}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:.5rem}
+.card{background:#fff;border:1px solid #16241d14;border-radius:1rem;padding:.8rem 1rem;margin-bottom:.5rem;overflow-wrap:anywhere}
+.card b{display:block}
+small{color:#5d6a63}
+input,select{font:inherit;padding:.6rem;border:1px solid #0002;border-radius:.75rem;margin:.5rem .25rem .5rem 0;max-width:100%}
+button{font:inherit;font-weight:600;border:0;border-radius:99px;background:#E4F1EA;color:#0B5038;padding:.45rem .8rem;margin:.5rem .4rem 0 0}
+button.end{background:#F8E2DF;color:#C1443C}
+</style>
+</head>
+<body>
+<header><b>Denquva Admin</b><a href="./">Back to app</a></header>
+<main>
+<p id="msg" role="status">Loading</p>
+<div id="stats"></div>
+<input id="q" type="search" placeholder="Search name or email" aria-label="Search">
+<select id="f" aria-label="Status"><option value="">All</option><option value="active">Active</option><option value="trial">Trial</option><option value="expired">Ended</option></select>
+<div id="list"></div>
+</main>
+<script src="js/admin.js"></script>
+</body>
+</html>
