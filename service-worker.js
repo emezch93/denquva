@@ -1,9 +1,10 @@
-const CACHE_NAME = "denquva-shell-v45";
+const CACHE_NAME = "denquva-shell-v46";
 const RUNTIME_CACHE = "denquva-runtime-v5";
 const SHELL_FILES = [
   "./",
   "./index.html",
   "./css/app.css",
+  "./css/help.css",
   "./css/hardware-pos.css",
   "./css/tailwind.css",
   "./js/app.js",
@@ -12,6 +13,7 @@ const SHELL_FILES = [
   "./js/reverse.js",
   "./js/extras.js",
   "./js/delivery.js",
+  "./js/help.js",
   "./delivery.html",
   "./js/delivery-public.js",
   "./manifest.json",
