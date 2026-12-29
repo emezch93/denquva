@@ -234,6 +234,27 @@ assert.equal((await call(tokPv, "GET", "/api/x/summary")).status, 401, "old toke
 assert.equal((await call(tokPv, "GET", "/api/x/summary")).json?.code, "session_revoked");
 sqlite.prepare("UPDATE shops SET password_hash=? WHERE id=?").run(hashA, A);
 
+// ---- platform owner routes ----
+{
+const ids = {};
+for (const [n, e] of [["boss","boss@x.com"],["shop","a@x.com"]]) {
+  const r = sqlite.prepare("INSERT INTO shops (shop_name,email,password_hash,password_salt,subscription_status,trial_ends_at) VALUES (?,?,?,?,'trial',?)").run(n,e,"h"+n,"s",new Date(Date.now()+86400000).toISOString());
+  ids[n]=Number(r.lastInsertRowid);
+}
+env.PLATFORM_OWNER_EMAIL="boss@x.com";
+const tok = async (n, extra={}) => sign({ shopId: ids[n], exp, pv: await tokenVersion("h"+n), ...extra });
+const hit = async (t, p, body) => { const r = await worker.fetch(new Request("https://w"+p,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+t},body:body&&JSON.stringify(body)}),env,ctx); return r.status; };
+const boss = await tok("boss"), u="/api/platform/shops";
+assert.equal(await hit(boss,u),200);
+assert.equal(await hit(await tok("shop"),u),404);
+assert.notEqual(await hit(await tok("boss",{role:"staff",staffId:1,sname:"z"}),u),200);
+assert.equal(await hit(boss,u+"/"+ids.boss,{action:"end"}),400);
+for (const [a,s] of [["end","canceled"],["trial","trial"],["free","active"]]) { assert.equal(await hit(boss,u+"/"+ids.shop,{action:a}),200); assert.equal(sqlite.prepare("select subscription_status s from shops where id=?").get(ids.shop).s,s); }
+console.log("ADMIN OK");
+delete env.PLATFORM_OWNER_EMAIL;
+assert.equal(await hit(boss,u),404,"off until the variable is set");
+}
+
 // ---- every route in the Worker is covered by this test ----
 const ID = /[0-9a-f]{8}-0000-4000-8000-[0-9a-f]{12}|pendA1|shiftA1|\d+/g;
 const covered = new Set(R.map(([, p]) => p.split("?")[0].replace(ID, "#")));
@@ -242,7 +263,7 @@ for (const m of workerSrc.matchAll(/path === "(\/api\/[^"]+)"/g)) workerRoutes.a
 for (const m of workerSrc.matchAll(/path\.match\(\/\^(\\\/api[^$]*)\$\//g)) {
   workerRoutes.add(m[1].replace(/\\\//g, "/").replace(/\((?:\\d\+|\[[^\]]*\]\+?|\[\^\/\]\+)\)/g, "#").replace(/\\d\+/g, "#"));
 }
-const allow = new Set(["/api/x/owner-pin", "/api/x/approve", "/api/x/recovery-codes", "/api/pos/test", "/api/ai", "/api/ai/product-description", "/api/ai/transcribe", "/api/import/smart-map", "/api/delivery/easypost/connect", "/api/pos/pending"]);
+const allow = new Set(["/api/platform/shops", "/api/x/owner-pin", "/api/x/approve", "/api/x/recovery-codes", "/api/pos/test", "/api/ai", "/api/ai/product-description", "/api/ai/transcribe", "/api/import/smart-map", "/api/delivery/easypost/connect", "/api/pos/pending"]);
 const missing = [...workerRoutes].filter((r) => !covered.has(r) && !allow.has(r));
 assert.deepEqual(missing, [], "Worker routes without an isolation check: " + missing.join(", "));
 
