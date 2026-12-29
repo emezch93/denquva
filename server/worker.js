@@ -92,6 +92,9 @@ const innerWorker = {
       if (path === "/auth/login" && request.method === "POST") {
         return await login(env, request);
       }
+      if (path.startsWith("/api/platform/")) {
+        return await platformApi(request, env, path);
+      }
       if (path === "/auth/me" && request.method === "GET") {
         const shop = await getSessionShop(request, env);
         return json({ id: shop.id, shop_name: shop.shop_name, email: shop.email, subscription_status: shop.subscription_status, trial_ends_at: shop.trial_ends_at }, 200, request);
@@ -433,6 +436,49 @@ async function hmacSha512Hex(secret, message) {
 // out anyway, same as a banking app. last_active_at is only written
 // when it's more than a day stale, not on every request, so this
 // doesn't add a database write to every single API call.
+// ============================================================
+// Platform owner dashboard. Only the login whose email equals the
+// PLATFORM_OWNER_EMAIL variable gets in. Staff tokens never do.
+// ============================================================
+async function platformApi(request, env, path) {
+  const me = await getSessionShop(request, env);
+  const claims = await verifyToken(env, request.headers.get("Authorization").slice(7));
+  const boss = String(env.PLATFORM_OWNER_EMAIL || "").trim().toLowerCase();
+  if (!boss || claims.role === "staff" || String(me.email).toLowerCase() !== boss) return error("Not found", 404, request);
+
+  if (path === "/api/platform/shops" && request.method === "GET") {
+    const { results } = await env.DB.prepare(
+      `SELECT s.id, s.shop_name, s.email, s.subscription_status, s.trial_ends_at, s.last_active_at,
+              s.paystack_subscription_code IS NOT NULL AS paying,
+              (SELECT COUNT(*) FROM shops b WHERE b.owner_shop_id = s.id) AS branches
+       FROM shops s WHERE s.owner_shop_id IS NULL ORDER BY s.id DESC`
+    ).all();
+    return json({ me: me.id, shops: results }, 200, request);
+  }
+
+  const match = /^\/api\/platform\/shops\/(\d+)$/.exec(path);
+  if (match && request.method === "POST") {
+    const { action } = await request.json().catch(() => ({}));
+    const shop = await env.DB.prepare("SELECT id, subscription_status, trial_ends_at, paystack_subscription_code FROM shops WHERE id = ? AND owner_shop_id IS NULL")
+      .bind(Number(match[1])).first();
+    if (!shop) return error("Account not found", 404, request);
+    if (shop.id === me.id) return error("You cannot change your own account here", 400, request);
+    if (shop.paystack_subscription_code && shop.subscription_status === "active") return error("This account pays through Paystack. Manage it in Paystack.", 400, request);
+    let status = "active", ends = null;
+    if (action === "trial") {
+      if (shop.subscription_status === "active") return error("This account already has full access", 400, request);
+      status = "trial";
+      ends = new Date(Math.max(Date.now(), Date.parse(shop.trial_ends_at) || 0) + 7 * 86400000).toISOString();
+    } else if (action === "end") status = "canceled";
+    else if (action !== "free") return error("Unknown action", 400, request);
+    await env.DB.prepare("UPDATE shops SET subscription_status = ?, trial_ends_at = ?, updated_at = datetime('now') WHERE id = ?")
+      .bind(status, ends, shop.id).run();
+    await recordAuditEvent(env, shop.id, "Denquva", "platform", "Access changed by Denquva", action);
+    return json({ ok: true }, 200, request);
+  }
+  return error("Not found", 404, request);
+}
+
 async function getSessionShop(request, env) {
   const authHeader = request.headers.get("Authorization") || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
